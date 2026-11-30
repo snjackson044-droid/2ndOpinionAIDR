@@ -182,6 +182,28 @@ Windows machine, so the first run on Saul's laptop is still the live test.
 The vault is standalone: it does not talk to the Python engine. The
 Python engine (Build 010) keeps its own in-memory records.
 
+## Vault mimics — Python and C# (`aidr_vault_mimic.py`, `vault-csharp/`)
+
+The C++ vault (Build 002) reproduced in two more languages: same menu,
+same case storage, same `SOA2` vault format, same audit events. Both
+were verified 2026-11-30: each creates, lists, and reloads cases; each
+loads a vault written by the other; a corrupt vault locks the system
+(exit 2) in both.
+
+- Python: `python3 aidr_vault_mimic.py` — standard library only. On
+  Windows it calls real DPAPI via ctypes, so its vaults open in the C++
+  program and vice versa. On Linux it stores the raw `SOA2` bytes as a
+  documented fallback; a Linux-saved vault will not open in the C++
+  program on Windows.
+- C#: `dotnet run --project vault-csharp` — .NET 8 console app. Uses
+  real DPAPI (`ProtectedData`) on Windows, with the same Linux fallback
+  as the Python mimic. Note: `ProtectedData` takes no description, so
+  the C# program's Windows vaults carry no DPAPI description, unlike
+  the C++ ones — decryption works either way.
+
+Neither mimic has run on Windows yet — the DPAPI round-trip with the C++
+program is still the live test for Saul's laptop.
+
 ## Build 004 — C++ to Python connector (`aidr_connector.cpp`)
 
 Windows C++ client (WinHTTP, no third-party libraries) built for the
@@ -232,3 +254,8 @@ Records live only in memory and are gone when the server stops.
   patients, records, specialist reviews, comparison, disagreement
   detection, evidence library with verification, knowledge library,
   integrity-hashed reports (current).
+- Vault mimics — the Build 002 vault reproduced in Python
+  (`aidr_vault_mimic.py`, stdlib only) and C# (`vault-csharp/`, .NET 8).
+  Both verified 2026-11-30: create/list/reload, cross-load each other's
+  vaults, corrupt vault locks the system. DPAPI on Windows; documented
+  plaintext fallback on Linux. Never run on Windows yet.

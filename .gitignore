@@ -3,3 +3,5 @@ __pycache__/
 *.pyc
 *.exe
 aidr_engine_build*.py
+vault-csharp/bin/
+vault-csharp/obj/
