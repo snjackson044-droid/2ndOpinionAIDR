@@ -1,0 +1,5 @@
+AIDR_Engine_Audit.log
+__pycache__/
+*.pyc
+*.exe
+aidr_engine_build*.py
