@@ -1,6 +1,6 @@
 """
 2ndOpinionAIDR
-Build 010 - Multi-Specialty Intelligence Engine
+Build 011 - Multi-Specialty Intelligence Engine + AIDR Assistant
 
 Python 3.11+
 Standard library only
@@ -22,7 +22,7 @@ import threading
 
 
 APP_NAME = "2ndOpinionAIDR"
-BUILD = "010"
+BUILD = "011"
 HOST = "127.0.0.1"
 PORT = 8765
 
@@ -267,6 +267,375 @@ def find_knowledge(query):
             results.append(item)
 
     return results
+
+
+# --------------------------------------------------
+# AIDR ASSISTANT — conversational answers (Build 011)
+# --------------------------------------------------
+# The assistant answers questions from a bundled knowledge base,
+# from facts the user asked it to remember, and from the organized
+# information already stored for a patient. It never diagnoses,
+# never prescribes, and never guesses: anything it does not know
+# is answered with "I do not know that yet. I will not guess."
+# Live weather comes from Open-Meteo (keyless, no account) with a
+# short timeout; if the fetch fails the assistant says so plainly.
+# There is no live news feed in this build — the assistant says
+# that honestly instead of inventing headlines.
+# Only user facts the user asked the assistant to remember are
+# written to aidr_memory.json. Patient health data is never
+# written there — it stays in memory only, as the README states.
+
+MEMORY_FILE = "aidr_memory.json"
+
+ASSISTANT_NO_GUESS = "I do not know that yet. I will not guess."
+
+ASSISTANT_GUARD = (
+    "I do not diagnose, prescribe, or replace professional medical "
+    "care. I can organize the information you have submitted, explain "
+    "what a second opinion is, and list what is still missing for a "
+    "clinician to review — but any diagnosis or treatment decision "
+    "belongs to a qualified healthcare professional."
+)
+
+# (keywords, answer) — bundled knowledge. The best-scoring entry
+# wins; a question matching nothing gets the no-guess fallback.
+ASSISTANT_KNOWLEDGE = [
+    (
+        ("who are you", "what are you", "your name", "introduce yourself"),
+        "I am the AIDR Assistant, the conversational side of "
+        "2ndOpinionAIDR. I organize medical information into structured "
+        "second-opinion reports for clinician review. I was built by "
+        "Saul as part of his portfolio of standalone programs. I do not "
+        "diagnose or prescribe.",
+    ),
+    (
+        ("what is aidr", "what do you do", "what does this do",
+         "what is 2ndopinionaidr", "what is this system"),
+        "2ndOpinionAIDR organizes a patient's medical information into "
+        "a structured second-opinion report: patients, medical records, "
+        "specialist reviews across 15 specialties, a cross-specialty "
+        "comparison, disagreement detection, linked evidence, and a "
+        "knowledge library. It never diagnoses or prescribes — the "
+        "report is for a qualified clinician to review.",
+    ),
+    (
+        ("specialties", "specialty"),
+        "The 15 supported specialties are General Medicine, Internal "
+        "Medicine, Cardiology, Neurology, Radiology, Oncology, "
+        "Endocrinology, Gastroenterology, Pulmonology, Nephrology, "
+        "Infectious Disease, Pharmacology, Psychiatry, Orthopedics, "
+        "and Emergency Medicine.",
+    ),
+    (
+        ("second opinion", "what is a second opinion"),
+        "A second opinion is when another clinician reviews the same "
+        "information — records, findings, and evidence — and gives an "
+        "independent view. This system prepares that review: it "
+        "organizes the information, compares what different specialties "
+        "recorded, and flags where they differ so a clinician can look "
+        "closer. It is not a diagnosis by itself.",
+    ),
+    (
+        ("how do i prepare", "prepare for a visit", "prepare for a clinician",
+         "what should i bring"),
+        "In my opinion, the best preparation is organized information: "
+        "a list of current medications and allergies, recent records "
+        "with dates, and the specific questions you want answered, "
+        "written down before the visit. That is exactly what this "
+        "system is built to hold.",
+    ),
+    (
+        ("report", "second-opinion report"),
+        "The second-opinion report holds the patient summary, every "
+        "medical record, every specialist review, the cross-specialty "
+        "comparison, the disagreement analysis, linked evidence, a list "
+        "of missing information, and a SHA-256 integrity hash. Fetch it "
+        "at GET /v1/patients/{id}/report.",
+    ),
+    (
+        ("evidence",),
+        "Evidence is submitted manually — title, source, url, "
+        "publication date, evidence type, summary, and limitations. "
+        "Verification records who reviewed a source; it does not "
+        "establish scientific validity. There is no live PubMed search "
+        "in this build.",
+    ),
+    (
+        ("knowledge library", "knowledge"),
+        "The knowledge library holds topic items with a specialty, "
+        "content, and linked evidence ids. Add one at POST /v1/knowledge "
+        "and search it at GET /v1/knowledge?q=...",
+    ),
+    (
+        ("disagreement", "disagree"),
+        "Disagreement detection compares every pair of specialist "
+        "reviews: shared terms, different terms, and a flag when they "
+        "differ. Different wording is not an automatic contradiction — "
+        "it means a clinician should review the context.",
+    ),
+    (
+        ("foxmail",),
+        "FoxMail is Saul's real, full-capable internet email and "
+        "calendar system, like Outlook — Work, Personal, and "
+        "Professional inboxes, multiple accounts, IMAP, signatures, "
+        "auto-reply, and the Foxmail AI assistant inside. It is the "
+        "polish bar for Saul's programs.",
+    ),
+    (
+        ("call-vars", "callvars", "black fox"),
+        "CALL-VARS is Saul's black fox AI assistant — it talks, "
+        "listens, remembers, does FoxMath and FoxMail, and moves in "
+        "3D to 7D space. The Android version is Call_VarsAI14.",
+    ),
+    (
+        ("three-leg hub", "three leg hub", "hub"),
+        "The three-leg hub is one screen for all three legs of Saul's "
+        "code: Leg 1, his C++ projects; Leg 2, the Python runner that "
+        "runs them side by side; Leg 3, the C# mimics. The last full "
+        "run on November 29, 2026 passed 71 of 71.",
+    ),
+    (
+        ("call_varsai14", "call varsai14", "android app", "call_vars ai14"),
+        "Call_VarsAI14 is the triangle and VR C++ project turned into "
+        "a real Android app — a talking character with voice, memory, "
+        "3D to 7D space, camera vision, and live news and weather. It "
+        "is built to make JARVIS pale in comparison.",
+    ),
+    (
+        ("geofence",),
+        "GeoFenceAI is Saul's geographical advertisement engine — it "
+        "plays ads and commercials inside a square radius, with circle, "
+        "square, and triangle fences.",
+    ),
+    (
+        ("websiteengineeringsite", "website engineering", "architect"),
+        "WebsiteEngineeringSite is Saul's website engineering project, "
+        "with the Architect AI character inside.",
+    ),
+    (
+        ("ascension",),
+        "The Ascension Engine is one of Saul's C++ projects, with its "
+        "own AscensionCharacter AI inside.",
+    ),
+    (
+        ("new jerusalem",),
+        "New Jerusalem AI is Saul's knowledge, inquiry, reasoning, "
+        "reflection, and chronology system, with its own "
+        "KnowledgeCharacter AI inside.",
+    ),
+    (
+        ("omniweaver",),
+        "OmniWeaver is Saul's universal AI integration and "
+        "orchestration engine — it connects subsystems like Math, "
+        "Memory, Observer, and Archive, and routes messages between "
+        "them.",
+    ),
+    (
+        ("blacklaw",),
+        "BlackLawAI is Saul's legal intelligence and case-analysis "
+        "engine — it organizes a case into facts, issues, evidence, "
+        "and timelines, and answers questions about rights, evidence, "
+        "and cases.",
+    ),
+    (
+        ("who built you", "who made you", "who is saul", "about saul"),
+        "Saul built me. He started learning code in 2026 and has built "
+        "a portfolio of standalone programs — FoxMail, CALL-VARS, the "
+        "three-leg hub, this system, and more — each in its own GitHub "
+        "repository with its own workflow.",
+    ),
+    (
+        ("best project", "which project is the best", "favourite project",
+         "favorite project", "showcase"),
+        "In my opinion, FoxMail is the showcase — it is the polish bar "
+        "everything else is measured against. CALL-VARS is the most "
+        "ambitious character, and the three-leg hub is the best proof "
+        "of the whole portfolio working together: 71 of 71 passing.",
+    ),
+    (
+        ("what should i build", "what next", "opinion"),
+        "In my opinion, the right next step is always one project at a "
+        "time, each standalone in its own repository, finished and "
+        "verified before the next one starts. That is how the portfolio "
+        "got to 31 projects.",
+    ),
+    (
+        ("news", "headlines", "what is happening"),
+        "I have no live news feed in this build, so I will not invent "
+        "headlines. I can answer from my bundled knowledge, from what "
+        "you asked me to remember, or from the information stored for "
+        "a patient.",
+    ),
+]
+
+
+def load_assistant_memory():
+    try:
+        with open(MEMORY_FILE, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        if isinstance(data, dict) and isinstance(
+            data.get("facts"), list
+        ):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {"facts": []}
+
+
+def save_assistant_memory(memory):
+    with open(MEMORY_FILE, "w", encoding="utf-8") as handle:
+        json.dump(memory, handle, indent=2)
+
+
+def remember_fact(text):
+    memory = load_assistant_memory()
+    fact = safe_text(text, 500)
+    if not fact:
+        return "There was nothing to remember."
+    memory["facts"].append({
+        "fact": fact,
+        "remembered": now()
+    })
+    save_assistant_memory(memory)
+    return "Remembered: " + fact
+
+
+def recall_facts():
+    memory = load_assistant_memory()
+    facts = memory.get("facts", [])
+    if not facts:
+        return "I have not remembered anything yet."
+    lines = ["Here is what I remember:"]
+    for entry in facts:
+        lines.append("- " + entry.get("fact", ""))
+    return "\n".join(lines)
+
+
+def live_weather():
+    """Keyless live weather for Flint, Michigan (Open-Meteo).
+
+    Returns a sentence, or None when the fetch fails — the caller
+    then answers honestly instead of inventing weather.
+    """
+    try:
+        import urllib.request
+
+        url = (
+            "https://api.open-meteo.com/v1/forecast?"
+            "latitude=42.98&longitude=-83.69&current="
+            "temperature_2m,relative_humidity_2m,wind_speed_10m,"
+            "weather_code&temperature_unit=fahrenheit&"
+            "wind_speed_unit=mph&timezone=America%2FDetroit"
+        )
+        request = urllib.request.Request(url, headers={
+            "User-Agent": "2ndOpinionAIDR-assistant"
+        })
+        with urllib.request.urlopen(request, timeout=4) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        current = data.get("current", {})
+        if "temperature_2m" not in current:
+            return None
+        codes = {
+            0: "clear sky", 1: "mainly clear", 2: "partly cloudy",
+            3: "overcast", 45: "fog", 48: "fog",
+            51: "light drizzle", 53: "drizzle", 55: "dense drizzle",
+            61: "light rain", 63: "rain", 65: "heavy rain",
+            71: "light snow", 73: "snow", 75: "heavy snow",
+            80: "light rain showers", 81: "rain showers",
+            82: "violent rain showers", 95: "thunderstorms",
+        }
+        condition = codes.get(
+            current.get("weather_code"), "changing conditions"
+        )
+        return (
+            "Live weather for Flint, Michigan, fetched just now from "
+            "Open-Meteo: {temp}F, {cond}, humidity {hum}%, wind "
+            "{wind} mph.".format(
+                temp=current.get("temperature_2m"),
+                cond=condition,
+                hum=current.get("relative_humidity_2m"),
+                wind=current.get("wind_speed_10m"),
+            )
+        )
+    except Exception:
+        return None
+
+
+def answer_question(question, patient_id=None):
+    """Answer one question. Returns (answer, source)."""
+    text = safe_text(question, 2000)
+    if not text:
+        return ("Ask me a question — about this system, a patient "
+                "summary, or Saul's projects.", "assistant")
+    lower = text.lower()
+
+    if lower.startswith("remember "):
+        return (remember_fact(text[9:]), "memory")
+
+    if lower in ("recall", "what do you remember",
+                 "what do you remember about me"):
+        return (recall_facts(), "memory")
+
+    if lower.startswith("what time") or lower.startswith("what is the time"):
+        return ("The current time is " + now() + " (UTC).", "assistant")
+
+    # Medical guard: never diagnose, never prescribe.
+    guard_terms = (
+        "diagnose", "diagnosis", "prescribe", "prescription for me",
+        "do i have", "what do i have", "should i take", "can i take",
+        "treat me", "cure my", "what is wrong with me",
+    )
+    if any(term in lower for term in guard_terms):
+        return (ASSISTANT_GUARD, "safety guard")
+
+    if "weather" in lower:
+        weather = live_weather()
+        if weather:
+            return (weather, "live weather (Open-Meteo)")
+        return (
+            "I could not reach the live weather source just now, so I "
+            "will not guess the weather. " + ASSISTANT_NO_GUESS,
+            "live weather (unavailable)",
+        )
+
+    # Patient summary: organize stored information, never interpret it.
+    if patient_id and ("summar" in lower or "tell me about" in lower):
+        patient = get_patient(patient_id)
+        if patient:
+            records = patient_records(patient_id)
+            reviews = patient_reviews(patient_id)
+            specialties = sorted({
+                review["specialty"] for review in reviews
+            })
+            return (
+                "Organized summary for {name} (age {age}): {rc} medical "
+                "record(s), {vc} specialist review(s) across {spec}. "
+                "Allergies on file: {alg}. Medications on file: {med}. "
+                "This is an organized summary only — it is not a "
+                "diagnosis and it needs a clinician's review.".format(
+                    name=patient["name"] or "unnamed patient",
+                    age=patient["age"],
+                    rc=len(records),
+                    vc=len(reviews),
+                    spec=", ".join(specialties) if specialties else "no specialties yet",
+                    alg=", ".join(patient["allergies"]) if patient["allergies"] else "none listed",
+                    med=", ".join(patient["medications"]) if patient["medications"] else "none listed",
+                ),
+                "patient summary",
+            )
+
+    best_score = 0
+    best_answer = None
+    for keywords, answer in ASSISTANT_KNOWLEDGE:
+        score = sum(1 for key in keywords if key in lower)
+        if score > best_score:
+            best_score = score
+            best_answer = answer
+
+    if best_answer is not None:
+        return (best_answer, "bundled knowledge")
+
+    return (ASSISTANT_NO_GUESS, "no-guess fallback")
 
 
 # --------------------------------------------------
@@ -697,7 +1066,8 @@ class AIDRHandler(BaseHTTPRequestHandler):
                     response(True, APP_NAME, {
                         "build": BUILD,
                         "status": "Online",
-                        "specialties": SPECIALTIES
+                        "specialties": SPECIALTIES,
+                        "assistant": "POST /v1/ask"
                     })
                 )
 
@@ -705,6 +1075,13 @@ class AIDRHandler(BaseHTTPRequestHandler):
                 return self.send_json(
                     200,
                     response(True, "Available specialties", SPECIALTIES)
+                )
+
+            if path == "/v1/memory":
+                return self.send_json(
+                    200,
+                    response(True, "Assistant memory",
+                             load_assistant_memory())
                 )
 
             if path == "/v1/patients":
@@ -806,6 +1183,25 @@ class AIDRHandler(BaseHTTPRequestHandler):
             )
 
         with LOCK:
+
+            if path == "/v1/ask":
+                answer, source = answer_question(
+                    data.get("question", ""),
+                    data.get("patient_id")
+                )
+                return self.send_json(
+                    200,
+                    response(True, "Assistant answer", {
+                        "question": safe_text(data.get("question"), 2000),
+                        "answer": answer,
+                        "source": source,
+                        "safety_notice": (
+                            "This assistant organizes information. "
+                            "It does not diagnose, prescribe, or "
+                            "replace professional medical care."
+                        )
+                    })
+                )
 
             if path == "/v1/patients":
                 patient = create_patient(data)
@@ -928,6 +1324,7 @@ def start_server():
     print("SPECIALTY ENGINE: ACTIVE")
     print("EVIDENCE ENGINE: ACTIVE")
     print("COMPARISON ENGINE: ACTIVE")
+    print("ASSISTANT ENGINE: ACTIVE (POST /v1/ask)")
     print("=" * 55)
 
     try:

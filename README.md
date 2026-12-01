@@ -4,6 +4,40 @@ Local medical-intelligence orchestration service. It organizes a patient's
 medical information into a structured second-opinion report — it does **not**
 diagnose, prescribe, or replace professional medical care.
 
+## Build 011 — AIDR Assistant (v0.11.0)
+
+The conversational side of the engine. Ask it anything:
+
+- `POST /v1/ask` — `{"question": "...", "patient_id": "..."}` (patient_id
+  optional). Returns the answer, where it came from
+  (`bundled knowledge`, `memory`, `patient summary`,
+  `live weather (Open-Meteo)`, or `no-guess fallback`), and the safety
+  notice. `GET /` now advertises it.
+- It answers from a bundled knowledge base: what this system does, the
+  15 specialties, what a second opinion is, how to prepare for a
+  clinician visit, reports, evidence, disagreement detection, and
+  Saul's ecosystem (FoxMail, CALL-VARS, the three-leg hub at 71 of 71,
+  Call_VarsAI14, GeoFenceAI, WebsiteEngineeringSite, Ascension Engine,
+  New Jerusalem AI, OmniWeaver, BlackLawAI). It has opinions — ask it
+  which project is the best showcase.
+- It remembers: ask it `remember ...` and it stores the fact in
+  `aidr_memory.json` (user facts only — patient health data is never
+  written there and still lives in memory only). Ask `what do you
+  remember` to recall, or read `GET /v1/memory`.
+- It never diagnoses or prescribes: any such question gets the guard
+  answer, not a guess. Anything it does not know gets
+  "I do not know that yet. I will not guess."
+- Live weather for Flint, Michigan comes from Open-Meteo (keyless, no
+  account, 4-second timeout). If the fetch fails it says so plainly.
+  There is no live news feed in this build — it says that honestly
+  instead of inventing headlines.
+- With a `patient_id`, "summarize this patient" returns an organized
+  summary (record and review counts, specialties involved, allergies
+  and medications on file) — never a diagnosis.
+
+Check it with `sh scripts/aidr-assistant-check.sh` (20 checks: the
+assistant paths plus a patient/review/report regression).
+
 ## Build 010 — Multi-Specialty Intelligence Engine (v0.10.0)
 
 Python 3.11+, standard library only — no dependencies to install.
@@ -250,10 +284,15 @@ Records live only in memory and are gone when the server stops.
 - Build 009 — Python engine v0.9.0 with patient profiles, medical
   records, FHIR-style export, and plain-language explanations (kept
   locally as `aidr_engine_build009.py`; superseded).
+- Build 011 — Python engine v0.11.0, AIDR Assistant: conversational
+  answers from bundled knowledge, remembered user facts in
+  `aidr_memory.json`, live Flint weather via Open-Meteo, patient
+  summaries, diagnosis/prescription guard, and the no-guess fallback
+  (current).
 - Build 010 — Python engine v0.10.0, multi-specialty intelligence engine:
   patients, records, specialist reviews, comparison, disagreement
   detection, evidence library with verification, knowledge library,
-  integrity-hashed reports (current).
+  integrity-hashed reports.
 - Vault mimics — the Build 002 vault reproduced in Python
   (`aidr_vault_mimic.py`, stdlib only) and C# (`vault-csharp/`, .NET 8).
   Both verified 2026-11-30: create/list/reload, cross-load each other's
